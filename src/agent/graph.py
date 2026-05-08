@@ -17,10 +17,13 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal
 
+from dotenv import load_dotenv
 from openai import AsyncOpenAI
 from langgraph.graph import StateGraph
 from langgraph.runtime import Runtime
 from typing_extensions import TypedDict
+
+load_dotenv()
 
 _client = AsyncOpenAI(
     api_key=os.environ["ARK_API_KEY"],
