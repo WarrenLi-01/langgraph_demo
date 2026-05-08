@@ -19,7 +19,7 @@ from __future__ import annotations
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import tools_condition
 
-from .utils.nodes import (
+from agent.utils.nodes import (
     call_model,
     detect_intent,
     end_conversation,
@@ -27,7 +27,7 @@ from .utils.nodes import (
     route_by_intent,
     tool_node,
 )
-from .utils.state import Context, State
+from agent.utils.state import Context, State
 
 graph = (
     StateGraph(State, context_schema=Context)
