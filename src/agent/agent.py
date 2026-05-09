@@ -19,10 +19,8 @@ Graph shape:
 
 from __future__ import annotations
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import tools_condition
-from langgraph.store.memory import InMemoryStore
 
 from agent.utils.nodes import (
     call_model,
@@ -35,13 +33,11 @@ from agent.utils.nodes import (
 )
 from agent.utils.state import Context, State
 
-# Thread-level persistence: every node output is checkpointed.
-# Pass {"configurable": {"thread_id": "<id>"}} to resume a conversation.
-_checkpointer = MemorySaver()
-
-# Cross-thread storage: survives across different thread_ids for the same user.
-# Namespaced by user_id so each user's memories are isolated.
-_store = InMemoryStore()
+# NOTE: checkpointer and store are intentionally NOT passed to compile().
+# When running via `langgraph dev` or LangGraph Cloud, the platform injects
+# its own checkpointer (Postgres) and store automatically. Nodes that declare
+# `store: BaseStore` in their signature still receive the platform store.
+# For local unit testing, pass a MemorySaver/InMemoryStore via the test config.
 
 graph = (
     StateGraph(State, context_schema=Context)
@@ -53,8 +49,6 @@ graph = (
     .add_node("update_memory", update_memory)
     .add_edge("__start__", "detect_intent")
     .add_conditional_edges("detect_intent", route_by_intent)
-    # Remap tools_condition: "__end__" → "update_memory" so facts are saved
-    # before the graph terminates.
     .add_conditional_edges(
         "call_model",
         tools_condition,
@@ -64,9 +58,5 @@ graph = (
     .add_edge("update_memory", "__end__")
     .add_edge("handle_empty", "__end__")
     .add_edge("end_conversation", "__end__")
-    .compile(
-        name="Doubao Agent — Memory & Persistence",
-        checkpointer=_checkpointer,
-        store=_store,
-    )
+    .compile(name="Doubao Agent — Memory & Persistence")
 )
