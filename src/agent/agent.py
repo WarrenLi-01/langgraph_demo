@@ -19,7 +19,7 @@ Graph shape:
 
 from __future__ import annotations
 
-from langgraph.graph import StateGraph
+from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import tools_condition
 
 from agent.utils.nodes import (
@@ -47,16 +47,16 @@ graph = (
     .add_node("end_conversation", end_conversation)
     .add_node("tools", tool_node)
     .add_node("update_memory", update_memory)
-    .add_edge("__start__", "detect_intent")
+    .add_edge(START, "detect_intent")
     .add_conditional_edges("detect_intent", route_by_intent)
     .add_conditional_edges(
         "call_model",
         tools_condition,
-        {"tools": "tools", "__end__": "update_memory"},
+        {"tools": "tools", END: "update_memory"},
     )
     .add_edge("tools", "call_model")
-    .add_edge("update_memory", "__end__")
-    .add_edge("handle_empty", "__end__")
-    .add_edge("end_conversation", "__end__")
+    .add_edge("update_memory", END)
+    .add_edge("handle_empty", END)
+    .add_edge("end_conversation", END)
     .compile(name="Doubao Agent — Memory & Persistence")
 )
