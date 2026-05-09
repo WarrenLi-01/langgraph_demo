@@ -14,6 +14,7 @@ class Context(TypedDict):
     """Runtime context injected per request."""
 
     system_prompt: str
+    user_id: str  # namespace key for the cross-thread store
 
 
 @dataclass

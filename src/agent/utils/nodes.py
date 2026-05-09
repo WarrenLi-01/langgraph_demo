@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from typing import Any, Dict, Literal
 
 from dotenv import load_dotenv
@@ -10,15 +11,14 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
+from langgraph.store.base import BaseStore
 
 from agent.utils.state import Context, State
 from agent.utils.tools import tools
 
 load_dotenv()
 
-# ── LLM client ────────────────────────────────────────────────────────────
-# bind_tools attaches the tool schemas to every request so the model can
-# decide to call them. The actual execution happens in tool_node.
+# ── LLM + tool executor ───────────────────────────────────────────────────
 
 _llm = ChatOpenAI(
     api_key=os.environ["ARK_API_KEY"],
@@ -26,13 +26,13 @@ _llm = ChatOpenAI(
     model=os.environ["ARK_MODEL"],
 ).bind_tools(tools)
 
-# ── Prebuilt tool executor ─────────────────────────────────────────────────
-# ToolNode reads AIMessage.tool_calls from state, executes each tool,
-# and appends ToolMessage results back to state.messages.
-
 tool_node = ToolNode(tools)
 
 _QUIT_PHRASES = {"/quit", "/exit", "/bye", "quit", "exit", "拜拜", "再见", "退出"}
+
+# Store namespace prefix — items are stored under ("memories", user_id)
+# Each item value shape: {"text": str}
+_NS = "memories"
 
 
 # ── Nodes ─────────────────────────────────────────────────────────────────
@@ -57,18 +57,65 @@ def detect_intent(state: State) -> Dict[str, Any]:
     return {"intent": "chat"}
 
 
-async def call_model(state: State, runtime: Runtime[Context]) -> Dict[str, Any]:
-    """Call the LLM and append its reply (including any tool calls) to messages.
+async def call_model(
+    state: State, runtime: Runtime[Context], store: BaseStore
+) -> Dict[str, Any]:
+    """Call the LLM, injecting long-term memories from the store into the system prompt.
 
-    With add_messages reducer, returning {"messages": [response]} APPENDS
-    the new message rather than replacing the list.
+    Stage 3 — Reading from store:
+      store.search(namespace) returns all items saved under that namespace.
+      Items are keyed by user_id so memories are isolated per user but shared
+      across all thread_ids belonging to that user.
     """
-    system_prompt = (runtime.context or {}).get(
-        "system_prompt", "You are a helpful assistant."
-    )
+    context = runtime.context or {}
+    system_prompt = context.get("system_prompt", "You are a helpful assistant.")
+    user_id = context.get("user_id", "default")
+
+    # Load cross-thread memories and prepend to system prompt
+    memories = store.search((_NS, user_id))
+    if memories:
+        facts = "\n".join(f"- {item.value['text']}" for item in memories)
+        system_prompt = f"{system_prompt}\n\n关于用户的已知信息:\n{facts}"
+
     messages = [SystemMessage(content=system_prompt), *state.messages]
     response = await _llm.ainvoke(messages)
     return {"messages": [response]}
+
+
+def update_memory(
+    state: State, runtime: Runtime[Context], store: BaseStore
+) -> Dict[str, Any]:
+    """Persist key facts from the latest exchange to the cross-thread store.
+
+    Stage 3 — Writing to store:
+      store.put(namespace, key, value) saves one item.
+      namespace = (_NS, user_id) isolates data per user across all threads.
+      key must be unique; we use a short UUID so memories accumulate.
+
+    Simple heuristic: save the message if it contains a self-introduction
+    keyword. In production this would use an LLM to extract structured facts.
+    """
+    context = runtime.context or {}
+    user_id = context.get("user_id", "default")
+
+    last_human = next(
+        (m for m in reversed(state.messages) if isinstance(m, HumanMessage)),
+        None,
+    )
+    if last_human is None:
+        return {}
+
+    content = last_human.content if isinstance(last_human.content, str) else ""
+    triggers = ["我叫", "我是", "我喜欢", "我住在", "我的名字", "我来自"]
+
+    if any(kw in content for kw in triggers):
+        store.put(
+            (_NS, user_id),
+            key=uuid.uuid4().hex[:8],
+            value={"text": content},
+        )
+
+    return {}
 
 
 def handle_empty(state: State) -> Dict[str, Any]:
@@ -81,7 +128,7 @@ def end_conversation(state: State) -> Dict[str, Any]:
     return {"messages": [AIMessage(content="再见！有需要随时来找我。")]}
 
 
-# ── Routing functions (not nodes) ─────────────────────────────────────────
+# ── Routing functions ─────────────────────────────────────────────────────
 
 def route_by_intent(
     state: State,
