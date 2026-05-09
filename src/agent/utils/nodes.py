@@ -163,12 +163,30 @@ def end_conversation(state: State) -> Dict[str, Any]:
     return {"messages": [AIMessage(content="再见！有需要随时来找我。")]}
 
 
+# ── Supervisor ────────────────────────────────────────────────────────────
+
+_MATH_KEYWORDS = {"计算", "算一下", "等于", "乘", "除", "加", "减", "平方", "+", "-", "*", "/"}
+_RESEARCH_KEYWORDS = {"天气", "气温", "时间", "几点", "日期", "今天", "现在", "查询"}
+
+
+def supervisor(state: State) -> Command:
+    """Route to a specialised subgraph or fall back to the general LLM."""
+    last = state.messages[-1]
+    content = last.content if isinstance(last.content, str) else ""
+
+    if any(kw in content for kw in _MATH_KEYWORDS):
+        return Command(goto="math_agent")
+    if any(kw in content for kw in _RESEARCH_KEYWORDS):
+        return Command(goto="research_agent")
+    return Command(goto="call_model")
+
+
 # ── Routing functions ─────────────────────────────────────────────────────
 
 def route_by_intent(
     state: State,
-) -> Literal["call_model", "handle_empty", "end_conversation"]:
+) -> Literal["supervisor", "handle_empty", "end_conversation"]:
     """Map intent → next node name."""
-    return {"chat": "call_model", "empty": "handle_empty", "quit": "end_conversation"}[
+    return {"chat": "supervisor", "empty": "handle_empty", "quit": "end_conversation"}[
         state.intent
     ]

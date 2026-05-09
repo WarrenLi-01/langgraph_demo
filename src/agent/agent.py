@@ -1,21 +1,25 @@
 """Graph construction for the Doubao ReAct agent.
 
-Stage 4 — Human-in-the-Loop:
-  Before executing any tool, human_approval node calls interrupt() to pause
-  the graph and surface the pending tool calls to the caller. Execution resumes
-  only after the caller responds via Command(resume=...).
+Stage 5 — Multi-Agent Collaboration:
+  After detect_intent routes a "chat" message, a supervisor node inspects
+  the content and dispatches to a specialised subgraph or falls back to the
+  general call_model node.
 
-  "approve"      → tools execute normally
-  anything else  → tool calls are cancelled, graph ends gracefully
+  math_agent     — handles arithmetic via the `calculate` tool
+  research_agent — handles weather / time queries
+  call_model     — handles everything else (general chat)
 
 Graph shape:
     __start__
         └─► detect_intent
-                ├─(chat)────► call_model ──┬─(has tool_calls)─► human_approval
-                │                          │                       ├─(approve)──► tools ──┐
-                │                          │                       └─(reject)──► update_memory
-                │                          └─(done)──► update_memory ──► __end__
-                │                                   ◄─────────────────────────────────────┘
+                ├─(chat)────► supervisor
+                │                 ├─(math)──────► math_agent ──► update_memory
+                │                 ├─(research)──► research_agent ──► update_memory
+                │                 └─(general)──► call_model ──┬─(has tool_calls)─► human_approval
+                │                                             │                       ├─(approve)──► tools ──┐
+                │                                             │                       └─(reject)──► update_memory
+                │                                             └─(done)──► update_memory ──► __end__
+                │                                                       ◄─────────────────────────────────────┘
                 ├─(empty)──► handle_empty ──► __end__
                 └─(quit)──► end_conversation ──► __end__
 """
@@ -32,14 +36,19 @@ from agent.utils.nodes import (
     handle_empty,
     human_approval,
     route_by_intent,
+    supervisor,
     tool_node,
     update_memory,
 )
 from agent.utils.state import Context, State
+from agent.utils.subgraphs import math_agent, research_agent
 
 graph = (
     StateGraph(State, context_schema=Context)
     .add_node("detect_intent", detect_intent)
+    .add_node("supervisor", supervisor)
+    .add_node("math_agent", math_agent)
+    .add_node("research_agent", research_agent)
     .add_node("call_model", call_model)
     .add_node("handle_empty", handle_empty)
     .add_node("end_conversation", end_conversation)
@@ -48,16 +57,18 @@ graph = (
     .add_node("update_memory", update_memory)
     .add_edge(START, "detect_intent")
     .add_conditional_edges("detect_intent", route_by_intent)
-    # Intercept before tools: route to human_approval for approval first
+    # supervisor uses Command(goto=...) — no static edges needed from it
     .add_conditional_edges(
         "call_model",
         tools_condition,
         {"tools": "human_approval", END: "update_memory"},
     )
-    # human_approval uses Command(goto=...) for dynamic routing — no static edge needed
+    # human_approval uses Command(goto=...) for dynamic routing
     .add_edge("tools", "call_model")
+    .add_edge("math_agent", "update_memory")
+    .add_edge("research_agent", "update_memory")
     .add_edge("update_memory", END)
     .add_edge("handle_empty", END)
     .add_edge("end_conversation", END)
-    .compile(name="Doubao Agent — Human-in-the-Loop")
+    .compile(name="Doubao Agent — Multi-Agent")
 )
