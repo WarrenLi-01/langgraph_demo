@@ -12,6 +12,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
+from langgraph.types import Command, interrupt
 
 from agent.utils.state import Context, State
 from agent.utils.tools import tools
@@ -80,6 +81,40 @@ async def call_model(
     messages = [SystemMessage(content=system_prompt), *state.messages]
     response = await _llm.ainvoke(messages)
     return {"messages": [response]}
+
+
+def human_approval(state: State) -> Command:
+    """Pause execution and ask a human to approve or reject pending tool calls.
+
+    Stage 4 — Human-in-the-Loop:
+      interrupt(value) suspends the graph and surfaces `value` to the caller.
+      The graph stays paused (checkpoint saved) until the caller resumes it
+      via Command(resume=...) — either through the REST API or graph.ainvoke().
+
+      Caller sends "approve" → execution continues to tools.
+      Anything else        → tool calls are cancelled, graph ends gracefully.
+    """
+    last = state.messages[-1]
+    tool_calls_info = [
+        {"name": tc["name"], "args": tc["args"]} for tc in last.tool_calls
+    ]
+
+    # Pause here — caller receives this dict and decides what to do
+    decision = interrupt({
+        "message": "模型想要调用以下工具，是否允许？",
+        "tool_calls": tool_calls_info,
+    })
+
+    if decision == "approve":
+        return Command(goto="tools")
+
+    # Rejected: add cancellation message and skip tool execution
+    reason = decision if isinstance(decision, str) and decision != "reject" else ""
+    cancel_msg = f"好的，已取消工具调用。{reason}".strip()
+    return Command(
+        goto="update_memory",
+        update={"messages": [AIMessage(content=cancel_msg)]},
+    )
 
 
 async def update_memory(
