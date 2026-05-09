@@ -72,7 +72,7 @@ async def call_model(
     user_id = context.get("user_id", "default")
 
     # Load cross-thread memories and prepend to system prompt
-    memories = store.search((_NS, user_id))
+    memories = await store.asearch((_NS, user_id))
     if memories:
         facts = "\n".join(f"- {item.value['text']}" for item in memories)
         system_prompt = f"{system_prompt}\n\n关于用户的已知信息:\n{facts}"
@@ -82,7 +82,7 @@ async def call_model(
     return {"messages": [response]}
 
 
-def update_memory(
+async def update_memory(
     state: State, runtime: Runtime[Context], store: BaseStore
 ) -> Dict[str, Any]:
     """Persist key facts from the latest exchange to the cross-thread store.
@@ -109,7 +109,7 @@ def update_memory(
     triggers = ["我叫", "我是", "我喜欢", "我住在", "我的名字", "我来自"]
 
     if any(kw in content for kw in triggers):
-        store.put(
+        await store.aput(
             (_NS, user_id),
             key=uuid.uuid4().hex[:8],
             value={"text": content},
